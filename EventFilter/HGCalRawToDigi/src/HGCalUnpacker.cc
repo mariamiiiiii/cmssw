@@ -54,7 +54,19 @@ uint16_t HGCalUnpacker::parseFEDData(unsigned fedId,
   LogDebug("[HGCalUnpacker]") << "fedId = " << fedId << ", nwords (64b) = " << std::distance(header, trailer);
   const auto* ptr = header;
 
+  // read L1A number from the SLink header
+  int8_t L1ASLink = ((*(header + 1) >> BACKEND_FRAME::SLINK_GLOBAL_EVENTID_LSB_POS) &
+                     ECOND_FRAME::L1A_MASK);  // use mask in ECON-D to get lowest 6 bits
+  // read BX number and Orbit number from the SLink trailer
+  int16_t BXSLink = ((*(trailer - 1) >> BACKEND_FRAME::SLINK_BXID_POS) &
+                     ECOND_FRAME::BX_MASK);  // use mask in ECON-D to get lowest 12 bits
+  int8_t OrbitSLink = ((*(trailer - 2) >> (BACKEND_FRAME::SLINK_ORBID_POS + 32)) &
+                       ECOND_FRAME::ORBIT_MASK);  // use mask in ECON-D to get lowest 3 bits
 #ifdef EDM_ML_DEBUG
+  LogDebug("[HGCalUnpacker]") << "Global BX number:" << std::dec << BXSLink;
+  LogDebug("[HGCalUnpacker]") << "Global L1A number:" << std::dec << (int)L1ASLink;
+  LogDebug("[HGCalUnpacker]") << "Global Orbit ID:" << std::dec << (int)OrbitSLink;
+
   for (unsigned iword = 0; ptr < trailer; ++iword) {
     LogDebug("[HGCalUnpacker]") << std::setw(8) << iword << ": 0x" << std::hex << std::setfill('0') << std::setw(16)
                                 << *ptr << " (" << std::setfill('0') << std::setw(8)
@@ -92,12 +104,17 @@ uint16_t HGCalUnpacker::parseFEDData(unsigned fedId,
   for (uint32_t captureblockIdx = 0; captureblockIdx < HGCalMappingModuleIndexer::maxCBperFED_ && ptr < trailer - 2;
        captureblockIdx++) {
     // check capture block header (64b)
+#ifdef EDM_ML_DEBUG
     LogDebug("[HGCalUnpacker]") << "@" << std::setw(8) << std::distance(header, ptr) << ": 0x" << std::hex
                                 << std::setfill('0') << std::setw(16) << *ptr << std::dec;
+#endif
     auto cb_header = *ptr;
+#ifdef EDM_ML_DEBUG
     LogDebug("[HGCalUnpacker]") << "fedId = " << fedId << ", captureblockIdx = " << captureblockIdx
                                 << ", cb_header = " << std::hex << std::setfill('0') << std::setw(16) << cb_header
                                 << std::dec;
+#endif
+
     // sanity check
     if (((cb_header >> (BACKEND_FRAME::CAPTUREBLOCK_RESERVED_POS + 32)) & BACKEND_FRAME::CAPTUREBLOCK_RESERVED_MASK) !=
         fedConfig.cbHeaderMarker) {
@@ -109,10 +126,12 @@ uint16_t HGCalUnpacker::parseFEDData(unsigned fedId,
         auto nToEnd = (fed_data.size() / 8 - 2) - std::distance(header, ptr);
         if (nToEnd == 1) {
           ptr++;
+#ifdef EDM_ML_DEBUG
           LogDebug("[HGCalUnpacker]")
               << "fedId = " << fedId
               << ", 64b padding word caught before parsing all max capture blocks, captureblockIdx = "
               << captureblockIdx;
+#endif
           econdPacketInfo.view()[ECONDdenseIdx].exception() = 7;
           return (0x1 << hgcaldigi::FEDUnpackingFlags::ErrorCaptureBlockHeader);
         }
@@ -150,8 +169,10 @@ uint16_t HGCalUnpacker::parseFEDData(unsigned fedId,
       }
 
       // ECON-D header (two 32b words)
+#ifdef EDM_ML_DEBUG
       LogDebug("[HGCalUnpacker]") << "@" << std::setw(8) << std::distance(header, ptr) << ": 0x" << std::hex
                                   << std::setfill('0') << std::setw(16) << *ptr << std::dec;
+#endif
       auto econd_headers = to_32b_words(ptr);
       uint32_t ECONDdenseIdx = moduleIndexer.getIndexForModule(fedId, globalECONDIdx);
       econdPacketInfo.view()[ECONDdenseIdx].location() = (uint32_t)(ptr - header);
@@ -204,6 +225,7 @@ uint16_t HGCalUnpacker::parseFEDData(unsigned fedId,
       // forward ptr to the next ECON-D; use integer division with (... + 1) / 2 to round up
       ptr += (econd_payload_length + 1) / 2;
 
+#ifdef EDM_ML_DEBUG
       LogDebug("[HGCalUnpacker]") << "fedId = " << fedId << ", captureblockIdx = " << captureblockIdx
                                   << ", econdIdx = " << econdIdx << ", econd_headers = " << std::hex
                                   << std::setfill('0') << std::setw(8) << econd_headers[0] << " " << econd_headers[1]
@@ -238,6 +260,7 @@ uint16_t HGCalUnpacker::parseFEDData(unsigned fedId,
           if ((enabledErx >> erxIdx & 1) == 0) {
             continue;
           }
+#ifdef EDM_ML_DEBUG
           LogDebug("[HGCalUnpacker]") << "fedId = " << fedId << ", captureblockIdx = " << captureblockIdx
                                       << ", econdIdx = " << econdIdx << ", erxIdx = " << erxIdx;
 
@@ -256,8 +279,10 @@ uint16_t HGCalUnpacker::parseFEDData(unsigned fedId,
           uint16_t cmSum = ((econd_payload[iword] >> ECOND_FRAME::COMMONMODE0_POS) & ECOND_FRAME::COMMONMODE0_MASK) +
                            ((econd_payload[iword] >> ECOND_FRAME::COMMONMODE1_POS) & ECOND_FRAME::COMMONMODE1_MASK);
           uint64_t erxHeader = ((uint64_t)econd_payload[iword] << 32) | ((uint64_t)econd_payload[iword + 1]);
+#ifdef EDM_ML_DEBUG
           LogDebug("[HGCalUnpacker]") << "erx_headers = 0x" << std::hex << std::setfill('0') << std::setw(16)
                                       << erxHeader << ", cmSum = " << std::dec << cmSum;
+#endif
           iword += 2;
 
           // parse erx body (channel data)
@@ -308,8 +333,10 @@ uint16_t HGCalUnpacker::parseFEDData(unsigned fedId,
           if ((enabledErx >> erxIdx & 1) == 0) {
             continue;
           }
+#ifdef EDM_ML_DEBUG
           LogDebug("[HGCalUnpacker]") << "fedId = " << fedId << ", captureblockIdx = " << captureblockIdx
                                       << ", econdIdx = " << econdIdx << ", erxIdx=" << erxIdx;
+#endif
 
           econdPacketInfo.view()[ECONDdenseIdx].cm()(erxIdx, 0) =
               (econd_payload[iword] >> ECOND_FRAME::COMMONMODE0_POS) & ECOND_FRAME::COMMONMODE0_MASK;
@@ -326,8 +353,10 @@ uint16_t HGCalUnpacker::parseFEDData(unsigned fedId,
           uint16_t cmSum = ((econd_payload[iword] >> ECOND_FRAME::COMMONMODE0_POS) & ECOND_FRAME::COMMONMODE0_MASK) +
                            ((econd_payload[iword] >> ECOND_FRAME::COMMONMODE1_POS) & ECOND_FRAME::COMMONMODE1_MASK);
           uint64_t erxHeader = ((uint64_t)econd_payload[iword] << 32) | ((uint64_t)econd_payload[iword + 1]);
+#ifdef EDM_ML_DEBUG
           LogDebug("[HGCalUnpacker]") << "erx_headers = 0x" << std::hex << std::setfill('0') << std::setw(16)
                                       << erxHeader << ", cmSum = " << std::dec << cmSum;
+#endif
           iword += 2;
 
           // parse erx body (channel data)
